@@ -1,0 +1,22 @@
+=== SHORT DESCRIPTION (GitHub "About" box) ===
+Set up a lightweight Android dev environment on Linux without Android Studio. One AppImage with VS Code, OpenJDK, Android SDK tools, and an emulator. Python + tkinter, standard library only.
+
+=== LONG DESCRIPTION ===
+AKM Android Dev Manager is a Linux desktop app packaged as a portable x86_64 AppImage. It sets up a lightweight Android development environment in one click: VS Code, OpenJDK 17, Android Command-Line Tools, SDK platform and build-tools, the emulator, and a default AVD. It configures ANDROID_HOME, JAVA_HOME, and PATH in your shell profiles. It supports apt, dnf, pacman, and zypper distros. It includes an Edit tab, a Doctor tab for one-click fixes, an optional Groq AI error assistant (bring your own key), and a clean uninstall. The SDK is user-level in $HOME/Android/Sdk, and system package calls use pkexec or sudo. Runs on Ubuntu 22.04 (GLIBC 2.35) and newer, or with --appimage-extract-and-run on FUSE-less systems.
+
+=== SUGGESTED GITHUB TOPICS ===
+Add these one at a time. Type a topic and press Enter after each one.
+Do not paste them as a comma-separated line.
+
+android
+android-sdk
+linux
+appimage
+python
+tkinter
+developer-tools
+emulator
+vscode
+openjdk
+groq
+ubuntu
