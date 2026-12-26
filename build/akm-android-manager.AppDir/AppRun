@@ -1,0 +1,47 @@
+#!/bin/sh
+# AppRun for AKM Android Dev Manager.
+# Runs the bundled Python source with the system python3 + tkinter.
+set -u
+
+HERE="$(dirname "$(readlink -f "$0")")"
+APP_DIR="${HERE}/usr/share/akm-android-manager"
+export AKM_APP_DIR="${APP_DIR}"
+export PYTHONDONTWRITEBYTECODE=1
+
+show_error() {
+    msg="$1"
+    if command -v zenity >/dev/null 2>&1; then
+        zenity --error --title="AKM Android Dev Manager" --text="$msg" >/dev/null 2>&1 || true
+    elif command -v kdialog >/dev/null 2>&1; then
+        kdialog --error "$msg" --title "AKM Android Dev Manager" >/dev/null 2>&1 || true
+    elif command -v xmessage >/dev/null 2>&1; then
+        xmessage -center "$msg" >/dev/null 2>&1 || true
+    fi
+    printf '%s\n' "$msg" >&2
+}
+
+PYTHON="${AKM_PYTHON:-}"
+if [ -z "${PYTHON}" ]; then
+    for candidate in python3 /usr/bin/python3 /usr/local/bin/python3; do
+        if command -v "${candidate}" >/dev/null 2>&1; then
+            PYTHON="$(command -v "${candidate}")"
+            break
+        fi
+    done
+fi
+
+if [ -z "${PYTHON}" ]; then
+    show_error "Python 3 was not found. Install it with your package manager (for example: sudo apt install python3 python3-tk)."
+    exit 1
+fi
+
+if ! "${PYTHON}" -c 'import tkinter' >/dev/null 2>&1; then
+    show_error "Python 3 tkinter is not installed. Install it with your package manager:
+Debian/Ubuntu: sudo apt install python3-tk
+Fedora: sudo dnf install python3-tkinter
+Arch: sudo pacman -S tk
+openSUSE: sudo zypper install python3-tk"
+    exit 1
+fi
+
+exec "${PYTHON}" "${APP_DIR}/main.py" "$@"

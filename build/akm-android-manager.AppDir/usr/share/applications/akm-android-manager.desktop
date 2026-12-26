@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=AKM Android Dev Manager
+Comment=Set up a lightweight Android development environment on Linux
+Exec=akm-android-manager
+Icon=akm-android-manager
+Terminal=false
+Categories=Development;
+Keywords=Android;SDK;Java;VS Code;Emulator;ADB;
+StartupNotify=true
