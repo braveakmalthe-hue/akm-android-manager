@@ -1,0 +1,17 @@
+====================================================================
+HOW TO RESUME LATER
+1. Open terminal and run: cd ~/akm-android-manager && freebuff
+2. Copy and paste Prompt 1 below into Freebuff CLI.
+====================================================================
+
+--- PROMPT 1: Core Backend (System Detection + Install/Edit/Fix/Delete) ---
+Read AGENTS.md and create the project directory structure, starting with core/system_detect.py and core/installer.py. Use Python 3 standard library modules only, handle distro detection across apt/dnf/pacman/zypper, dynamically fetch the latest Android commandlinetools-linux URL, ensure proper cmdline-tools/latest directory nesting, manage idempotent ANDROID_HOME/PATH blocks in shell profiles, and stream subprocess output cleanly.
+
+--- PROMPT 2: AKM AI Assistant (Groq BYOK) ---
+Read AGENTS.md and build core/akm_ai.py using only Python's urllib.request and json modules. Store the user's Groq API key securely in ~/.config/akm-android-manager/config.json with 0600 permissions, implement key testing against https://groq.com, attach system diagnostics and the last 40 lines of terminal errors automatically, and return structured JSON with explanation and fix_command.
+
+--- PROMPT 3: Tabbed Tkinter GUI ---
+Read AGENTS.md and create ui/main_window.py plus main.py using built-in tkinter and ttk. Include tabs for Dashboard, Install & Edit, Fix (Doctor), AKM AI Assistant (with BYOK settings bar and Apply Fix button), and Uninstall, connected to a non-blocking live terminal output panel at the bottom.
+
+--- PROMPT 4: Universal AppImage Packaging ---
+Read AGENTS.md and create build_appimage.sh to bundle the application into an AppDir with AppRun, .desktop entry, and icon, then package it with appimagetool into AKM-Android-Manager-x86_64.AppImage compatible with Ubuntu 22.04 (GLIBC 2.35) and FUSE-less environments.
