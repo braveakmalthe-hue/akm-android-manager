@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import time
 import urllib.error
@@ -25,11 +26,65 @@ except ImportError:  # pragma: no cover - allows direct script use
 
 GROQ_API_BASE = "https://api.groq.com/openai/v1"
 
-AVAILABLE_MODELS = [
-    "llama-3.3-70b-versatile",
-    "llama-3.1-8b-instant",
+# Preferred chat models, in order. The real list is fetched from Groq
+# (GET /models) so retired models never break the assistant.
+PREFERRED_MODELS = [
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+    "qwen/qwen3.8-27b",
 ]
-DEFAULT_MODEL = "llama-3.3-70b-versatile"
+AVAILABLE_MODELS = list(PREFERRED_MODELS)
+DEFAULT_MODEL = PREFERRED_MODELS[0]
+
+# Model IDs that are not chat-completion models.
+_NON_CHAT_HINTS = (
+    "whisper", "tts", "orpheus", "prompt-guard", "safeguard",
+    "embed", "rerank", "moderation", "guard",
+)
+
+
+def is_chat_model(model_id):
+    """Return True when a Groq model ID can be used for chat completions."""
+    name = str(model_id or "").lower()
+    if not name:
+        return False
+    return not any(hint in name for hint in _NON_CHAT_HINTS)
+
+
+def choose_available_model(models, preferred=None):
+    """Pick a chat model from the live list; prefer the saved choice."""
+    chat_models = [m for m in (models or []) if is_chat_model(m)]
+    if preferred and preferred in chat_models:
+        return preferred
+    for name in PREFERRED_MODELS:
+        if name in chat_models:
+            return name
+    if chat_models:
+        return chat_models[0]
+    # No filter matched: fall back to the first model Groq returned.
+    for name in (models or []):
+        if str(name).strip():
+            return str(name)
+    return ""
+
+
+def list_chat_models(api_key=None, timeout=20):
+    """Fetch the chat model IDs available for this API key."""
+    key = (api_key if api_key is not None else get_api_key()).strip()
+    if not key:
+        return []
+    status, data, _error = _request_json(
+        "GET", GROQ_API_BASE + "/models", key, timeout=timeout,
+    )
+    if status != 200 or not isinstance(data, dict):
+        return []
+    models = []
+    for entry in data.get("data", []) or []:
+        if isinstance(entry, dict) and entry.get("id"):
+            model_id = str(entry["id"])
+            if is_chat_model(model_id):
+                models.append(model_id)
+    return models
 
 KEY_PREFIX = "gsk_"
 USER_AGENT = "AKM-Android-Manager/1.0 (Linux)"
@@ -40,7 +95,25 @@ SYSTEM_PROMPT = (
     "You are AKM AI, an expert Linux and Android SDK troubleshooter for the "
     "AKM Android Dev Manager app. The user is on a Linux desktop and wants a "
     "lightweight Android development environment (VS Code, OpenJDK, Android "
-    "command-line tools, SDK build-tools, emulator) without Android Studio. "
+    "command-line tools, SDK platform and build-tools) without Android Studio. "
+    "This app does NOT use the Android emulator, system images, AVDs or KVM. "
+    "Never tell the user to install the emulator, a system image, an AVD, or to "
+    "add an emulator folder to PATH. If old terminal output mentions the "
+    "emulator, ignore that part. "
+    "The app already sets ANDROID_HOME, JAVA_HOME and PATH in the shell profiles. "
+    "Do not suggest appending another Android block to ~/.bashrc; suggest the "
+    "app's Doctor fix (Inject block) instead when the shell block is missing. "
+    "This app has NO command-line tool. Commands like 'akm ...', 'akm doctor', "
+    "'akm doctor --inject' or similar do not exist. Never put them in "
+    "fix_command. All repairs run from the app buttons (Install & Edit, "
+    "Fix (Doctor), Uninstall). If the fix is an app button, leave fix_command "
+    "empty and name the tab and button in explanation. "
+    "Env values in diagnostics come from the running app process. If the shell "
+    "profiles already contain the AKM block but ANDROID_HOME and JAVA_HOME are "
+    "empty, the cause is that the app started before the profile was updated. "
+    "The fix is to log out and back in, or start the app from a new terminal. "
+    "Only put real shell commands (sdkmanager, adb, package managers, ls, cat, "
+    "grep, echo, source, etc.) in fix_command. "
     "Use the provided diagnostics JSON to find the cause and give one exact fix. "
     "Reply with a single JSON object and nothing else, with exactly these keys: "
     '"explanation" (clear, short explanation of the cause and fix, at most 120 words) '
@@ -85,9 +158,13 @@ def load_config():
         return defaults
     api_key = data.get("api_key", "")
     model = data.get("model", DEFAULT_MODEL)
+    if not isinstance(model, str) or not model.strip():
+        model = DEFAULT_MODEL
+    else:
+        model = model.strip()
     config = {
         "api_key": api_key.strip() if isinstance(api_key, str) else "",
-        "model": model if model in AVAILABLE_MODELS else DEFAULT_MODEL,
+        "model": model,
     }
     # Re-tighten permissions if the file was created more openly.
     try:
@@ -105,9 +182,9 @@ def save_config(config):
     model = config.get("model", current.get("model", DEFAULT_MODEL))
     if not isinstance(api_key, str):
         api_key = ""
-    if model not in AVAILABLE_MODELS:
+    if not isinstance(model, str) or not model.strip():
         model = DEFAULT_MODEL
-    clean = {"api_key": api_key.strip(), "model": model}
+    clean = {"api_key": api_key.strip(), "model": model.strip()}
 
     directory = config_dir()
     os.makedirs(directory, mode=0o700, exist_ok=True)
@@ -176,8 +253,9 @@ def get_model():
 
 def set_model(model):
     """Save the selected Groq model."""
-    if model not in AVAILABLE_MODELS:
-        raise ValueError("Unsupported model: %s" % model)
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError("Model cannot be empty.")
+    model = model.strip()
     save_config({"model": model})
     return model
 
@@ -305,7 +383,6 @@ def build_diagnostics(terminal_output=None, max_lines=DEFAULT_TERMINAL_LINES, in
     """Build the diagnostic JSON context attached to every Groq request."""
     status = sd.get_status() if include_status else {}
     paths = status.get("paths", {})
-    kvm = status.get("kvm", {})
 
     def _tool(name):
         info = status.get(name, {}) or {}
@@ -326,11 +403,6 @@ def build_diagnostics(terminal_output=None, max_lines=DEFAULT_TERMINAL_LINES, in
             "PATH": os.environ.get("PATH", ""),
         },
         "java_home_detected": sd.get_java_home(),
-        "kvm": {
-            "device_exists": bool(kvm.get("device_exists")),
-            "accessible": bool(kvm.get("accessible")),
-            "user_in_kvm_group": bool(kvm.get("in_group")),
-        },
         "paths": {
             "android_home_set": bool(paths.get("android_home_set")),
             "path_ok": bool(paths.get("path_ok")),
@@ -342,7 +414,6 @@ def build_diagnostics(terminal_output=None, max_lines=DEFAULT_TERMINAL_LINES, in
             "vscode": _tool("vscode"),
             "sdkmanager": _tool("sdkmanager"),
             "adb": _tool("adb"),
-            "emulator": _tool("emulator"),
         },
         "terminal_tail": get_terminal_tail(terminal_output, max_lines),
     }
@@ -363,6 +434,12 @@ def _strip_code_fences(text):
     if lines and lines[-1].strip().startswith("```"):
         lines = lines[:-1]
     return "\n".join(lines).strip()
+
+
+def _is_fake_app_command(command):
+    """Return True when a command calls the non-existent 'akm' CLI."""
+    text = str(command or "")
+    return bool(re.search(r"(^|[;&|]\s*|\$\()akm(\s|$)", text))
 
 
 def _parse_structured_reply(content):
@@ -392,6 +469,13 @@ def _parse_structured_reply(content):
         # Remove a leading shell prompt or dollar sign if the model adds one.
         if fix_command.startswith("$ "):
             fix_command = fix_command[2:].strip()
+        # Reject invented app commands (the app has no CLI).
+        if _is_fake_app_command(fix_command):
+            fix_command = ""
+            note = ("This app has no 'akm' command. Use the app buttons instead "
+                    "(Install & Edit, Fix (Doctor), Uninstall).")
+            if note not in explanation:
+                explanation = (explanation + "\n" + note).strip()
         return {"explanation": explanation, "fix_command": fix_command}
 
     # Non-JSON reply: keep the text as the explanation, no command.
@@ -407,7 +491,7 @@ def analyze(question, terminal_output=None, api_key=None, model=None,
     confirm before running it.
     """
     key = (api_key if api_key is not None else get_api_key()).strip()
-    chosen_model = model if model in AVAILABLE_MODELS else get_model()
+    chosen_model = (model or "").strip() or get_model()
     result = {"ok": False, "explanation": "", "fix_command": "",
               "model": chosen_model, "error": ""}
 
@@ -446,9 +530,29 @@ def analyze(question, terminal_output=None, api_key=None, model=None,
         "response_format": {"type": "json_object"},
     }
 
+    def _is_model_error(message):
+        lowered = str(message or "").lower()
+        return any(hint in lowered for hint in (
+            "model",
+        )) and any(hint in lowered for hint in (
+            "does not exist", "not found", "decommission", "no access",
+            "does not have access", "not supported", "invalid",
+        ))
+
     status, data, error = _request_json(
         "POST", GROQ_API_BASE + "/chat/completions", key, payload=payload, timeout=timeout
     )
+    if (status != 200 or not isinstance(data, dict)) and _is_model_error(error):
+        # Saved model is retired or not on this key: use a live model and retry once.
+        replacement = choose_available_model(list_chat_models(key), preferred=None)
+        if replacement and replacement != chosen_model:
+            chosen_model = replacement
+            result["model"] = chosen_model
+            payload["model"] = chosen_model
+            status, data, error = _request_json(
+                "POST", GROQ_API_BASE + "/chat/completions", key,
+                payload=payload, timeout=timeout,
+            )
     if status != 200 or not isinstance(data, dict):
         result["error"] = _sanitize(error or "Groq request failed (HTTP %s)." % status, key)
         result["explanation"] = result["error"]

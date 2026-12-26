@@ -10,6 +10,7 @@ import queue
 import sys
 import threading
 import tkinter as tk
+from tkinter import font as tkfont
 from tkinter import messagebox, ttk
 
 try:
@@ -32,7 +33,11 @@ BORDER = "#d9e2ec"
 OK_COLOR = "#1b7f3b"
 BAD_COLOR = "#c62828"
 WARN_COLOR = "#b26a00"
-HEADER_BG = "#102a43"
+HEADER_BG = "#0f2137"
+ACCENT = "#2563eb"
+ACCENT_DARK = "#1d4ed8"
+SOFT_BG = "#e8edf2"
+FONT_FAMILY = "DejaVu Sans"
 
 TERMINAL_MAX_LINES = 4000
 
@@ -49,6 +54,8 @@ class MainWindow(tk.Tk):
 
         self._ui_queue = queue.Queue()
         self.terminal_lines = []
+        self.term_history = []
+        self.term_history_index = 0
         self.ai_history = []
         self.status_var = tk.StringVar(value="Ready")
 
@@ -65,39 +72,110 @@ class MainWindow(tk.Tk):
     # ------------------------------------------------------------------
 
     def _setup_style(self):
+        # Use one clean sans font everywhere for a consistent look.
+        for name, size in (("TkDefaultFont", 10), ("TkTextFont", 10),
+                           ("TkHeadingFont", 10), ("TkMenuFont", 10)):
+            try:
+                tkfont.nametofont(name).configure(family=FONT_FAMILY, size=size)
+            except tk.TclError:
+                pass
         style = ttk.Style(self)
         try:
             style.theme_use("clam")
         except tk.TclError:
             pass
+        style.configure(".", background=BG, foreground=TEXT, font=(FONT_FAMILY, 10))
         style.configure("TFrame", background=BG)
+        style.configure("Card.TFrame", background=CARD_BG)
         style.configure("TLabel", background=BG, foreground=TEXT)
-        style.configure("TLabelframe", background=BG)
+        style.configure("TLabelframe", background=BG, bordercolor=BORDER,
+                        relief="solid", borderwidth=1)
         style.configure(
             "TLabelframe.Label", background=BG, foreground=TEXT,
-            font=("TkDefaultFont", 10, "bold"),
+            font=(FONT_FAMILY, 10, "bold"), padding=(2, 4),
         )
-        style.configure("TNotebook", background=BG, borderwidth=0)
-        style.configure("TNotebook.Tab", padding=(14, 8))
-        style.configure("TCheckbutton", background=BG)
-        style.configure("TRadiobutton", background=BG)
-        style.configure("TButton", padding=(10, 4))
+        style.configure("TNotebook", background=BG, borderwidth=0,
+                        tabmargins=(8, 8, 8, 0))
+        style.configure(
+            "TNotebook.Tab", padding=(16, 9), background=SOFT_BG, foreground=MUTED,
+            font=(FONT_FAMILY, 10), borderwidth=0, focuscolor=BG,
+        )
+        style.map(
+            "TNotebook.Tab",
+            background=[("selected", CARD_BG), ("active", "#dde5ee")],
+            foreground=[("selected", ACCENT), ("active", TEXT)],
+            font=[("selected", (FONT_FAMILY, 10, "bold"))],
+        )
+        style.configure(
+            "TButton", padding=(12, 6), font=(FONT_FAMILY, 9), background=SOFT_BG,
+            foreground=TEXT, borderwidth=0, relief="flat", focusthickness=0,
+        )
+        style.map(
+            "TButton",
+            background=[("active", "#d5dee8"), ("pressed", "#c8d3e0"),
+                        ("disabled", "#eef2f6")],
+            foreground=[("disabled", "#9aa5b1")],
+        )
+        style.configure(
+            "Accent.TButton", padding=(14, 7), font=(FONT_FAMILY, 9, "bold"),
+            background=ACCENT, foreground="#ffffff", borderwidth=0, relief="flat",
+            focusthickness=0,
+        )
+        style.map(
+            "Accent.TButton",
+            background=[("active", ACCENT_DARK), ("pressed", ACCENT_DARK),
+                        ("disabled", "#a8bfdc")],
+            foreground=[("disabled", "#f0f4f8")],
+        )
+        style.configure("TCheckbutton", background=BG, font=(FONT_FAMILY, 9),
+                        focuscolor=BG)
+        style.map("TCheckbutton", background=[("active", BG)])
+        style.configure("TRadiobutton", background=BG, focuscolor=BG)
+        style.configure("Treeview", background=CARD_BG, fieldbackground=CARD_BG,
+                        foreground=TEXT, rowheight=27, font=(FONT_FAMILY, 9),
+                        borderwidth=0)
+        style.configure("Treeview.Heading", background="#eef2f6", foreground=TEXT,
+                        font=(FONT_FAMILY, 9, "bold"), borderwidth=0, padding=(6, 5),
+                        relief="flat")
+        style.map("Treeview",
+                  background=[("selected", ACCENT)],
+                  foreground=[("selected", "#ffffff")])
+        style.map("Treeview.Heading", background=[("active", "#e2e8f0")])
+        style.configure("TEntry", fieldbackground=CARD_BG, padding=4, borderwidth=1)
+        style.configure("TCombobox", fieldbackground=CARD_BG, padding=4)
+        style.configure("TPanedwindow", background=BG)
+        style.configure("Sash", sashthickness=6, gripcount=0, background=BG)
+        style.configure("Vertical.TScrollbar", background=SOFT_BG,
+                        troughcolor=BG, borderwidth=0, arrowsize=12)
 
     def _build_layout(self):
         header = tk.Frame(self, bg=HEADER_BG)
         header.pack(fill="x")
+        header_inner = tk.Frame(header, bg=HEADER_BG)
+        header_inner.pack(fill="x", padx=20, pady=(14, 14))
+        title_row = tk.Frame(header_inner, bg=HEADER_BG)
+        title_row.pack(fill="x")
         tk.Label(
-            header, text="AKM Android Dev Manager", bg=HEADER_BG, fg="#ffffff",
-            font=("TkDefaultFont", 16, "bold"),
-        ).pack(anchor="w", padx=16, pady=(10, 0))
+            title_row, text="AKM", bg=ACCENT, fg="#ffffff",
+            font=(FONT_FAMILY, 11, "bold"), padx=8, pady=3,
+        ).pack(side="left")
         tk.Label(
-            header,
-            text="Lightweight Android development setup for Linux (VS Code + OpenJDK + SDK tools, no Android Studio)",
-            bg=HEADER_BG, fg="#bcccdc", font=("TkDefaultFont", 9),
-        ).pack(anchor="w", padx=16, pady=(0, 10))
+            title_row, text="Android Dev Manager", bg=HEADER_BG, fg="#ffffff",
+            font=(FONT_FAMILY, 18, "bold"), padx=10,
+        ).pack(side="left")
+        tk.Label(
+            title_row, text="Lightweight setup for Linux", bg=HEADER_BG, fg="#9fb3c8",
+            font=(FONT_FAMILY, 9), pady=8,
+        ).pack(side="right")
+        tk.Label(
+            header_inner,
+            text="VS Code + OpenJDK + Android SDK tools. No Android Studio and no emulator.",
+            bg=HEADER_BG, fg="#9fb3c8", font=(FONT_FAMILY, 9),
+        ).pack(anchor="w", pady=(6, 0))
+        tk.Frame(self, bg=ACCENT, height=3).pack(fill="x")
 
         paned = ttk.PanedWindow(self, orient="vertical")
-        paned.pack(fill="both", expand=True, padx=8, pady=(8, 4))
+        paned.pack(fill="both", expand=True, padx=10, pady=(6, 0))
 
         self.notebook = ttk.Notebook(paned)
         paned.add(self.notebook, weight=5)
@@ -117,32 +195,109 @@ class MainWindow(tk.Tk):
         terminal_frame = self._build_terminal(paned)
         paned.add(terminal_frame, weight=1)
 
-        status_bar = tk.Frame(self, bg="#e8edf2")
+        status_bar = tk.Frame(self, bg=SOFT_BG, highlightbackground=BORDER, highlightthickness=1)
         status_bar.pack(fill="x", side="bottom")
         tk.Label(
-            status_bar, textvariable=self.status_var, bg="#e8edf2", fg=TEXT,
-            anchor="w", font=("TkDefaultFont", 9), padx=10, pady=3,
+            status_bar, textvariable=self.status_var, bg=SOFT_BG, fg=TEXT,
+            anchor="w", font=(FONT_FAMILY, 9), padx=14, pady=4,
         ).pack(fill="x")
 
     def _build_terminal(self, parent):
-        frame = ttk.Frame(parent, padding=(8, 4, 8, 4))
+        frame = ttk.Frame(parent, padding=(4, 8, 4, 4))
         top = ttk.Frame(frame)
         top.pack(fill="x")
-        ttk.Label(top, text="Live Terminal Output", font=("TkDefaultFont", 10, "bold")).pack(side="left")
+        ttk.Label(
+            top, text="Live Terminal Output",
+            font=(FONT_FAMILY, 10, "bold"),
+        ).pack(side="left")
         ttk.Button(top, text="Clear", command=self.clear_terminal).pack(side="right")
 
-        body = ttk.Frame(frame)
-        body.pack(fill="both", expand=True, pady=(4, 0))
+        body = tk.Frame(frame, bg="#0b1220", highlightbackground=BORDER, highlightthickness=1)
+        body.pack(fill="both", expand=True, pady=(6, 0))
         self.term_text = tk.Text(
-            body, height=8, state="disabled", bg="#0f172a", fg="#e2e8f0",
-            insertbackground="#e2e8f0", font="TkFixedFont", wrap="word",
-            relief="flat", padx=8, pady=6,
+            body, height=8, state="disabled", bg="#0b1220", fg="#dbe4ef",
+            insertbackground="#dbe4ef", font="TkFixedFont", wrap="word",
+            relief="flat", padx=12, pady=8, borderwidth=0,
         )
         scroll = ttk.Scrollbar(body, orient="vertical", command=self.term_text.yview)
         self.term_text.configure(yscrollcommand=scroll.set)
         self.term_text.pack(side="left", fill="both", expand=True)
         scroll.pack(side="right", fill="y")
+
+        # Command bar: type a shell command and run it in the background.
+        cmd_row = ttk.Frame(frame)
+        cmd_row.pack(fill="x", pady=(6, 0))
+        tk.Label(
+            cmd_row, text="$", bg=BG, fg=ACCENT,
+            font=(FONT_FAMILY, 12, "bold"), padx=6,
+        ).pack(side="left")
+        self.term_cmd_var = tk.StringVar()
+        self.term_cmd_entry = ttk.Entry(
+            cmd_row, textvariable=self.term_cmd_var, font=(FONT_FAMILY, 10),
+        )
+        self.term_cmd_entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.term_cmd_entry.bind("<Return>", self._on_terminal_run)
+        self.term_cmd_entry.bind("<Up>", self._on_terminal_history_up)
+        self.term_cmd_entry.bind("<Down>", self._on_terminal_history_down)
+        self.term_run_btn = ttk.Button(
+            cmd_row, text="Run", command=self.run_terminal_command,
+            style="Accent.TButton",
+        )
+        self.term_run_btn.pack(side="right")
         return frame
+
+    def _on_terminal_run(self, _event):
+        self.run_terminal_command()
+        return "break"
+
+    def _on_terminal_history_up(self, _event):
+        if not self.term_history:
+            return "break"
+        if self.term_history_index > 0:
+            self.term_history_index -= 1
+        self.term_cmd_var.set(self.term_history[self.term_history_index])
+        self.term_cmd_entry.icursor("end")
+        return "break"
+
+    def _on_terminal_history_down(self, _event):
+        if not self.term_history:
+            return "break"
+        if self.term_history_index < len(self.term_history) - 1:
+            self.term_history_index += 1
+            self.term_cmd_var.set(self.term_history[self.term_history_index])
+        else:
+            self.term_history_index = len(self.term_history)
+            self.term_cmd_var.set("")
+        self.term_cmd_entry.icursor("end")
+        return "break"
+
+    def run_terminal_command(self):
+        """Run the command typed in the terminal bar, streaming its output."""
+        command = self.term_cmd_var.get().strip()
+        if not command:
+            return
+        if not self.term_history or self.term_history[-1] != command:
+            self.term_history.append(command)
+        self.term_history_index = len(self.term_history)
+        self.term_cmd_var.set("")
+        self.log("$ " + command)
+
+        def work():
+            return ins.run_streamed(["bash", "-lc", command], on_output=self.log)
+
+        self.run_task(
+            "Running command...", work,
+            on_done=self._terminal_command_done,
+            busy_widget=self.term_run_btn,
+        )
+
+    def _terminal_command_done(self, result):
+        code = result.get("returncode", 0)
+        if code == 0:
+            self.log("[akm] Command finished (exit 0).")
+        else:
+            self.log("[akm] Command failed (exit %s)." % code)
+        self.refresh_dashboard()
 
     # ------------------------------------------------------------------
     # Threading helpers (thread-safe output + UI callbacks)
@@ -277,8 +432,6 @@ class MainWindow(tk.Tk):
             ("java", "OpenJDK"),
             ("vscode", "VS Code"),
             ("sdk", "Android SDK"),
-            ("emulator", "Emulator"),
-            ("kvm", "KVM Acceleration"),
             ("path", "ANDROID_HOME & PATH"),
         ]
         for index, (key, title) in enumerate(specs):
@@ -333,8 +486,6 @@ class MainWindow(tk.Tk):
         vscode = status.get("vscode", {}) or {}
         sdkmanager = status.get("sdkmanager", {}) or {}
         adb = status.get("adb", {}) or {}
-        emulator = status.get("emulator", {}) or {}
-        kvm = status.get("kvm", {}) or {}
         paths = status.get("paths", {}) or {}
         profiles = status.get("shell_profiles", {}) or {}
 
@@ -359,7 +510,7 @@ class MainWindow(tk.Tk):
         else:
             self._set_card(
                 "java", "MISSING", BAD_COLOR, "Java not found",
-                "Install OpenJDK 17 from the Install & Edit tab.",
+                "Use Doctor → Install OpenJDK, or Full Install in Install & Edit.",
             )
 
         # VS Code
@@ -385,35 +536,6 @@ class MainWindow(tk.Tk):
             self._set_card(
                 "sdk", "MISSING", BAD_COLOR, "sdkmanager missing",
                 "Install command-line tools from the Install & Edit tab.",
-            )
-
-        # Emulator
-        if emulator.get("installed"):
-            self._set_card(
-                "emulator", "OK", OK_COLOR, "Emulator %s" % (emulator.get("version") or ""),
-                emulator.get("path") or "",
-            )
-        else:
-            self._set_card(
-                "emulator", "MISSING", BAD_COLOR, "Not installed",
-                "Install the emulator package in Install & Edit.",
-            )
-
-        # KVM
-        if kvm.get("ok"):
-            self._set_card(
-                "kvm", "OK", OK_COLOR, "Enabled",
-                "/dev/kvm is present and the user is in the kvm group.",
-            )
-        elif not kvm.get("device_exists"):
-            self._set_card(
-                "kvm", "UNAVAILABLE", BAD_COLOR, "No /dev/kvm",
-                "Enable virtualization (VT-x / AMD-V) in BIOS.",
-            )
-        else:
-            self._set_card(
-                "kvm", "PERMISSIONS", WARN_COLOR, "kvm group needed",
-                "/dev/kvm exists but the user is not in the kvm group. Use Doctor → Fix permissions.",
             )
 
         # PATH / shell profiles
@@ -461,7 +583,6 @@ class MainWindow(tk.Tk):
         full.pack(fill="x")
         self.var_prereqs = tk.BooleanVar(value=True)
         self.var_vscode = tk.BooleanVar(value=True)
-        self.var_avd = tk.BooleanVar(value=True)
         self.var_profiles = tk.BooleanVar(value=True)
         self.var_ext_java = tk.BooleanVar(value=False)
         self.var_ext_kotlin = tk.BooleanVar(value=False)
@@ -471,9 +592,8 @@ class MainWindow(tk.Tk):
         options.pack(side="left", fill="x", expand=True)
         left = ttk.Frame(options)
         left.pack(side="left", fill="x", expand=True)
-        ttk.Checkbutton(left, text="Prerequisites + OpenJDK 17", variable=self.var_prereqs).pack(anchor="w")
+        ttk.Checkbutton(left, text="Prerequisites + OpenJDK", variable=self.var_prereqs).pack(anchor="w")
         ttk.Checkbutton(left, text="VS Code", variable=self.var_vscode).pack(anchor="w")
-        ttk.Checkbutton(left, text="Create default AVD (akm_pixel_avd)", variable=self.var_avd).pack(anchor="w")
         ttk.Checkbutton(left, text="Update shell profiles (ANDROID_HOME / JAVA_HOME / PATH)", variable=self.var_profiles).pack(anchor="w")
 
         right = ttk.Frame(options)
@@ -483,19 +603,20 @@ class MainWindow(tk.Tk):
         ttk.Checkbutton(right, text="Kotlin (fwcd.kotlin)", variable=self.var_ext_kotlin).pack(anchor="w")
         ttk.Checkbutton(right, text="Python (ms-python.python)", variable=self.var_ext_python).pack(anchor="w")
 
-        self.full_install_btn = ttk.Button(full, text="Full Install", command=self.full_install)
+        self.full_install_btn = ttk.Button(
+            full, text="Full Install", command=self.full_install, style="Accent.TButton",
+        )
         self.full_install_btn.pack(side="right", padx=(8, 0), pady=2)
 
-        # Lower body: SDK packages (left) and AVDs (right)
+        # Lower body: SDK packages
         body = ttk.Frame(outer)
         body.pack(fill="both", expand=True, pady=(8, 0))
-        body.columnconfigure(0, weight=3, uniform="body")
-        body.columnconfigure(1, weight=2, uniform="body")
+        body.columnconfigure(0, weight=1)
         body.rowconfigure(0, weight=1)
 
         # SDK packages
         pkg = ttk.Labelframe(body, text="SDK Packages", padding=8)
-        pkg.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
+        pkg.grid(row=0, column=0, sticky="nsew")
         pkg.columnconfigure(0, weight=1)
         pkg.rowconfigure(1, weight=1)
         pkg.rowconfigure(3, weight=2)
@@ -513,7 +634,7 @@ class MainWindow(tk.Tk):
         inst_frame.grid(row=1, column=0, sticky="nsew", pady=(4, 6))
 
         ttk.Label(
-            pkg, text="Available packages (platforms, build-tools, system images)",
+            pkg, text="Available packages (platforms and build-tools)",
             font=("TkDefaultFont", 9, "bold"),
         ).grid(row=2, column=0, sticky="w")
         avail_frame, self.pkg_available_tree = self._make_tree(
@@ -526,6 +647,7 @@ class MainWindow(tk.Tk):
         pkg_buttons.grid(row=4, column=0, sticky="w")
         self.pkg_install_btn = ttk.Button(
             pkg_buttons, text="Install Selected", command=self.install_selected_packages,
+            style="Accent.TButton",
         )
         self.pkg_install_btn.pack(side="left")
         self.pkg_remove_btn = ttk.Button(
@@ -533,45 +655,9 @@ class MainWindow(tk.Tk):
         )
         self.pkg_remove_btn.pack(side="left", padx=(6, 0))
 
-        # AVDs
-        avd = ttk.Labelframe(body, text="AVDs (Virtual Devices)", padding=8)
-        avd.grid(row=0, column=1, sticky="nsew", padx=(5, 0))
-        avd.columnconfigure(0, weight=1)
-        avd.rowconfigure(1, weight=1)
-
-        avd_head = ttk.Frame(avd)
-        avd_head.grid(row=0, column=0, sticky="ew")
-        ttk.Label(avd_head, text="Installed AVDs", font=("TkDefaultFont", 9, "bold")).pack(side="left")
-        self.avd_refresh_btn = ttk.Button(avd_head, text="Refresh AVDs", command=self.refresh_avds)
-        self.avd_refresh_btn.pack(side="right")
-
-        avd_frame, self.avd_tree = self._make_tree(
-            avd, ("name", "target", "path"), ("Name", "Target / Image", "Path"),
-            (120, 170, 180), height=7,
-        )
-        avd_frame.grid(row=1, column=0, sticky="nsew", pady=(4, 6))
-
-        form = ttk.Frame(avd)
-        form.grid(row=2, column=0, sticky="ew")
-        form.columnconfigure(1, weight=1)
-        ttk.Label(form, text="Name:").grid(row=0, column=0, sticky="w", pady=2)
-        self.avd_name_var = tk.StringVar(value=ins.DEFAULT_AVD_NAME)
-        ttk.Entry(form, textvariable=self.avd_name_var).grid(row=0, column=1, sticky="ew", padx=(6, 0), pady=2)
-        ttk.Label(form, text="System image:").grid(row=1, column=0, sticky="w", pady=2)
-        self.avd_image_var = tk.StringVar(value=ins.DEFAULT_SYSTEM_IMAGE)
-        ttk.Entry(form, textvariable=self.avd_image_var).grid(row=1, column=1, sticky="ew", padx=(6, 0), pady=2)
-
-        avd_buttons = ttk.Frame(avd)
-        avd_buttons.grid(row=3, column=0, sticky="w")
-        self.avd_create_btn = ttk.Button(avd_buttons, text="Create AVD", command=self.create_avd)
-        self.avd_create_btn.pack(side="left")
-        self.avd_delete_btn = ttk.Button(avd_buttons, text="Delete Selected AVD", command=self.delete_selected_avd)
-        self.avd_delete_btn.pack(side="left", padx=(6, 0))
-
     def full_install(self):
         prereqs = self.var_prereqs.get()
         vscode = self.var_vscode.get()
-        avd = self.var_avd.get()
         profiles = self.var_profiles.get()
         extensions = []
         if self.var_ext_java.get():
@@ -587,7 +673,6 @@ class MainWindow(tk.Tk):
                 do_prereqs=prereqs,
                 do_vscode=vscode,
                 vscode_extensions=extensions or None,
-                do_avd=avd,
                 do_profiles=profiles,
             )
 
@@ -599,15 +684,11 @@ class MainWindow(tk.Tk):
             "Full install finished.",
             "SDK folder: %s" % summary.get("sdk_root", ""),
             "Packages: %s" % ", ".join(summary.get("packages", []) or ["(none)"]),
-            "AVD: %s" % (summary.get("avd") or "(not created)"),
         ]
-        if summary.get("avd_error"):
-            lines.append("AVD error: %s" % summary["avd_error"])
         for line in lines:
             self.log("[akm] " + line)
         self.refresh_dashboard()
         self.refresh_packages()
-        self.refresh_avds()
         messagebox.showinfo("Full Install", "\n".join(lines[:3]), parent=self)
 
     def refresh_packages(self):
@@ -622,9 +703,7 @@ class MainWindow(tk.Tk):
     def _interesting_package(path):
         if path.startswith(("platforms;", "build-tools;")):
             return True
-        if path in ("platform-tools", "emulator"):
-            return True
-        if path.startswith("system-images;android-35;google_apis"):
+        if path == "platform-tools":
             return True
         return False
 
@@ -690,57 +769,6 @@ class MainWindow(tk.Tk):
         self.log("[akm] " + message)
         self.refresh_dashboard()
         self.refresh_packages()
-        self.refresh_avds()
-
-    def refresh_avds(self):
-        self.run_task(
-            "Loading AVD list...", ins.list_avds,
-            on_done=self._populate_avds, busy_widget=self.avd_refresh_btn,
-        )
-
-    def _populate_avds(self, avds):
-        self.avd_tree.delete(*self.avd_tree.get_children())
-        for avd in avds:
-            name = avd.get("name", "")
-            target = avd.get("based_on") or avd.get("target") or ""
-            self.avd_tree.insert("", "end", iid=name, values=(name, target, avd.get("path", "")))
-        self.log("[akm] AVD list loaded (%d)." % len(avds))
-
-    def create_avd(self):
-        name = self.avd_name_var.get().strip()
-        image = self.avd_image_var.get().strip() or ins.DEFAULT_SYSTEM_IMAGE
-        if not name:
-            messagebox.showwarning("Create AVD", "Enter an AVD name.", parent=self)
-            return
-
-        def work():
-            return ins.create_avd(name, system_image=image, on_output=self.log)
-
-        self.run_task(
-            "Creating AVD '%s'..." % name, work,
-            on_done=lambda created: self._avds_changed("AVD created: %s" % created),
-            busy_widget=self.avd_create_btn,
-        )
-
-    def delete_selected_avd(self):
-        selection = list(self.avd_tree.selection())
-        if not selection:
-            messagebox.showinfo("AVDs", "Select an AVD to delete.", parent=self)
-            return
-        name = selection[0]
-        if not messagebox.askyesno("Delete AVD", "Delete AVD '%s'?" % name, parent=self):
-            return
-        self.run_task(
-            "Deleting AVD '%s'..." % name,
-            lambda: ins.delete_avd(name, on_output=self.log),
-            on_done=lambda _r: self._avds_changed("AVD deleted: %s" % name),
-            busy_widget=self.avd_delete_btn,
-        )
-
-    def _avds_changed(self, message):
-        self.log("[akm] " + message)
-        self.refresh_avds()
-        self.refresh_dashboard()
 
     # ------------------------------------------------------------------
     # Fix (Doctor) tab
@@ -753,14 +781,16 @@ class MainWindow(tk.Tk):
         header = ttk.Frame(wrap)
         header.pack(fill="x", pady=(0, 4))
         ttk.Label(header, text="Doctor Mode", font=("TkDefaultFont", 14, "bold")).pack(side="left")
-        self.doctor_fix_all_btn = ttk.Button(header, text="Fix All", command=self.fix_all_doctor)
+        self.doctor_fix_all_btn = ttk.Button(
+            header, text="Fix All", command=self.fix_all_doctor, style="Accent.TButton",
+        )
         self.doctor_fix_all_btn.pack(side="right")
         self.doctor_refresh_btn = ttk.Button(header, text="Refresh Checks", command=self.refresh_doctor)
         self.doctor_refresh_btn.pack(side="right", padx=(0, 6))
 
         tk.Label(
             wrap,
-            text="One-click repairs for SDK licenses, cmdline-tools layout, shell profiles, KVM permissions, stale AVD locks and Java.",
+            text="One-click repairs for SDK licenses, cmdline-tools layout, shell profiles and Java.",
             bg=BG, fg=MUTED, font=("TkDefaultFont", 9), anchor="w", justify="left",
         ).pack(fill="x", pady=(0, 8))
 
@@ -929,7 +959,9 @@ class MainWindow(tk.Tk):
 
         ai_buttons = ttk.Frame(question_frame)
         ai_buttons.pack(side="left", padx=(6, 0), fill="y")
-        self.ai_ask_btn = ttk.Button(ai_buttons, text="Ask AKM AI", command=self.ask_ai)
+        self.ai_ask_btn = ttk.Button(
+            ai_buttons, text="Ask AKM AI", command=self.ask_ai, style="Accent.TButton",
+        )
         self.ai_ask_btn.pack(fill="x")
         self.ai_error_btn = ttk.Button(ai_buttons, text="Analyze Last Error", command=self.analyze_last_error)
         self.ai_error_btn.pack(fill="x", pady=(4, 0))
@@ -943,7 +975,8 @@ class MainWindow(tk.Tk):
         self.ai_fix_entry = ttk.Entry(fix_frame, textvariable=self.ai_fix_var)
         self.ai_fix_entry.pack(side="left", fill="x", expand=True)
         self.ai_apply_btn = ttk.Button(
-            fix_frame, text="Apply Fix", command=self.apply_ai_fix, state="disabled",
+            fix_frame, text="Apply Fix", command=self.apply_ai_fix,
+            state="disabled", style="Accent.TButton",
         )
         self.ai_apply_btn.pack(side="left", padx=(6, 0))
 
@@ -1001,7 +1034,9 @@ class MainWindow(tk.Tk):
     def _test_key_done(self, result):
         message = result.get("message", "Key test finished.")
         if result.get("ok"):
-            message += " (%d models available)" % len(result.get("models", []))
+            models = result.get("models", [])
+            message += " (%d models available)" % len(models)
+            self._update_ai_models(models)
             self.log("[akm] API key test: OK")
             self._ai_chat_append("API key test: OK — %s" % result.get("message", ""))
             messagebox.showinfo("API Key Test", message, parent=self)
@@ -1009,6 +1044,24 @@ class MainWindow(tk.Tk):
             self.log("[akm] API key test failed: %s" % message)
             self._ai_chat_append("API key test failed: %s" % message)
             messagebox.showwarning("API Key Test", message, parent=self)
+
+    def _update_ai_models(self, models, preferred=None):
+        """Fill the model list from Groq's live chat models."""
+        chat_models = [m for m in (models or []) if ai.is_chat_model(m)]
+        if not chat_models:
+            return
+        try:
+            self.ai_model_box.configure(values=chat_models)
+        except tk.TclError:
+            return
+        current = preferred or self.ai_model_var.get()
+        chosen = ai.choose_available_model(chat_models, preferred=current)
+        if chosen and chosen != current:
+            self.ai_model_var.set(chosen)
+            try:
+                ai.set_model(chosen)
+            except Exception:
+                pass
 
     def clear_ai_key(self):
         if not ai.has_api_key():
@@ -1084,6 +1137,15 @@ class MainWindow(tk.Tk):
             text += "\nSuggested command:\n%s" % fix_command
         self._ai_chat_append(text)
         self._set_ai_fix(fix_command)
+
+        used_model = result.get("model")
+        if used_model and used_model != self.ai_model_var.get():
+            # A retired model was replaced: keep the UI and config in sync.
+            self.ai_model_var.set(used_model)
+            try:
+                ai.set_model(used_model)
+            except Exception:
+                pass
 
         self.ai_history.append({"role": "user", "content": question[:2000]})
         self.ai_history.append({"role": "assistant", "content": explanation[:3000]})
@@ -1167,7 +1229,7 @@ class MainWindow(tk.Tk):
             variable=self.var_un_sdk,
         ).pack(anchor="w", pady=3)
         ttk.Checkbutton(
-            wrap, text="Remove ~/.android (AVDs, emulator data, adb keys)",
+            wrap, text="Remove ~/.android (adb keys, old emulator data)",
             variable=self.var_un_avd,
         ).pack(anchor="w", pady=3)
         ttk.Checkbutton(
@@ -1179,7 +1241,7 @@ class MainWindow(tk.Tk):
             variable=self.var_un_vscode,
         ).pack(anchor="w", pady=3)
         ttk.Checkbutton(
-            wrap, text="Uninstall OpenJDK 17 (system package)",
+            wrap, text="Uninstall OpenJDK (system package)",
             variable=self.var_un_jdk,
         ).pack(anchor="w", pady=3)
 
@@ -1196,10 +1258,10 @@ class MainWindow(tk.Tk):
         }
         labels = {
             "sdk": "Android SDK folder ($HOME/Android/Sdk)",
-            "avd": "~/.android (AVDs, emulator data, adb keys)",
+            "avd": "~/.android (adb keys, old emulator data)",
             "profiles": "AKM block in shell profiles",
             "vscode": "VS Code package",
-            "jdk": "OpenJDK 17 package",
+            "jdk": "OpenJDK package",
         }
         chosen = [labels[key] for key, value in options.items() if value]
         if not chosen:
@@ -1228,7 +1290,7 @@ class MainWindow(tk.Tk):
     def _uninstall_done(self, result):
         removed = result.get("removed", [])
         self.log("[akm] Uninstall finished. Removed: %s" % (", ".join(removed) or "(nothing)"))
-        for tree in (self.pkg_installed_tree, self.pkg_available_tree, self.avd_tree):
+        for tree in (self.pkg_installed_tree, self.pkg_available_tree):
             try:
                 tree.delete(*tree.get_children())
             except tk.TclError:

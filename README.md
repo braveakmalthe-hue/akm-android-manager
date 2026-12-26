@@ -2,7 +2,7 @@
 
 A lightweight Linux desktop app that sets up an Android development environment without full Android Studio.
 
-It installs VS Code, OpenJDK, the Android Command-Line Tools, SDK packages, and an emulator. It also creates a default virtual device (AVD) and sets `ANDROID_HOME`, `JAVA_HOME`, and `PATH` in your shell profiles.
+It installs VS Code, OpenJDK, the Android Command-Line Tools and SDK packages (platform-tools, platform, build-tools). It sets `ANDROID_HOME`, `JAVA_HOME`, and `PATH` in your shell profiles. It does not install the emulator or a virtual device (AVD).
 
 It is a Python 3 + `tkinter` app with no third-party pip packages. It ships as one portable `x86_64` AppImage.
 
@@ -10,9 +10,9 @@ It is a Python 3 + `tkinter` app with no third-party pip packages. It ships as o
 
 ## Features
 
-- **One-click Full Install**: prerequisites, OpenJDK 17, VS Code, Android Command-Line Tools, latest platform and build-tools, emulator, Android 35 system image, default AVD `akm_pixel_avd`, and shell profile setup.
-- **Edit**: list installed and available SDK packages, install or remove specific versions, and create or delete AVDs.
-- **Doctor (Fix)**: checks SDK licenses, `cmdline-tools/latest` layout, shell profile block, KVM permissions, stale AVD lock files, and Java. Each check has its own fix, plus a "Fix All" button.
+- **One-click Full Install**: prerequisites, OpenJDK, VS Code, Android Command-Line Tools, latest platform and build-tools, and shell profile setup.
+- **Edit**: list installed and available SDK packages, and install or remove specific versions.
+- **Doctor (Fix)**: checks SDK licenses, `cmdline-tools/latest` layout, shell profile block and Java. Each check has its own fix, plus a "Fix All" button.
 - **AKM AI Assistant (BYOK Groq)**: add your own Groq API key, test it, and ask about errors. The app attaches system diagnostics and the last 40 terminal lines. The AI returns an explanation and one suggested command. It runs only after you click **Apply Fix**.
 - **Clean Uninstall**: remove the SDK, `~/.android`, the shell profile block, and optionally VS Code and OpenJDK.
 - **Live terminal**: all long tasks run in background threads, and their output streams into the bottom panel.

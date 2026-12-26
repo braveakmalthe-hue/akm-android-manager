@@ -33,9 +33,6 @@ class InstallerError(Exception):
 # Constants
 # ---------------------------------------------------------------------------
 
-DEFAULT_AVD_NAME = "akm_pixel_avd"
-DEFAULT_SYSTEM_IMAGE = "system-images;android-35;google_apis;x86_64"
-DEFAULT_AVD_DEVICE = "pixel_7"
 USER_AGENT = "AKM-Android-Manager/1.0 (Linux)"
 
 CMDLINE_TOOLS_REPO_URLS = [
@@ -56,32 +53,42 @@ PACKAGE_SPECS = {
         "update": ["apt-get", "update"],
         "install": ["apt-get", "install", "-y"],
         "remove": ["apt-get", "remove", "-y"],
-        "prereqs": ["curl", "unzip", "libglu1-mesa", "openjdk-17-jdk-headless"],
-        "jdk": ["openjdk-17-jdk-headless"],
+        "prereqs": ["curl", "unzip", "libglu1-mesa"],
+        "jdk": [
+            "openjdk-17-jdk-headless", "openjdk-21-jdk-headless",
+            "openjdk-25-jdk-headless", "openjdk-17-jdk", "openjdk-21-jdk",
+            "default-jdk-headless", "default-jdk",
+        ],
         "vscode": ["code"],
     },
     "dnf": {
         "update": ["dnf", "makecache"],
         "install": ["dnf", "install", "-y"],
         "remove": ["dnf", "remove", "-y"],
-        "prereqs": ["curl", "unzip", "mesa-libGLU", "java-17-openjdk-devel"],
-        "jdk": ["java-17-openjdk-devel"],
+        "prereqs": ["curl", "unzip", "mesa-libGLU"],
+        "jdk": [
+            "java-17-openjdk-devel", "java-21-openjdk-devel",
+            "java-latest-openjdk-devel",
+        ],
         "vscode": ["code"],
     },
     "pacman": {
         "update": ["pacman", "-Sy", "--noconfirm"],
         "install": ["pacman", "-S", "--noconfirm", "--needed"],
         "remove": ["pacman", "-R", "--noconfirm"],
-        "prereqs": ["curl", "unzip", "glu", "jdk17-openjdk"],
-        "jdk": ["jdk17-openjdk"],
+        "prereqs": ["curl", "unzip", "glu"],
+        "jdk": ["jdk17-openjdk", "jdk21-openjdk", "jdk-openjdk"],
         "vscode": ["code"],
     },
     "zypper": {
         "update": ["zypper", "--non-interactive", "refresh"],
         "install": ["zypper", "--non-interactive", "install"],
         "remove": ["zypper", "--non-interactive", "remove"],
-        "prereqs": ["curl", "unzip", "libGLU1", "java-17-openjdk-devel"],
-        "jdk": ["java-17-openjdk-devel"],
+        "prereqs": ["curl", "unzip", "libGLU1"],
+        "jdk": [
+            "java-17-openjdk-devel", "java-21-openjdk-devel",
+            "java-latest-openjdk-devel",
+        ],
         "vscode": ["code"],
     },
 }
@@ -199,7 +206,6 @@ def sdk_env(sdk_root=None):
     extra = [
         os.path.join(home, "cmdline-tools", "latest", "bin"),
         os.path.join(home, "platform-tools"),
-        os.path.join(home, "emulator"),
     ]
     if java_home:
         extra.append(os.path.join(java_home, "bin"))
@@ -253,23 +259,80 @@ def _manager_spec():
 # System packages: prerequisites, JDK, VS Code
 # ---------------------------------------------------------------------------
 
+def _query_ok(cmd):
+    """Run a read-only package query; return True when it exits 0."""
+    try:
+        result = subprocess.run(
+            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, timeout=25,
+        )
+        return result.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _package_available(manager, package):
+    """Return True when the package exists in the configured repositories."""
+    if manager == "apt":
+        return _query_ok(["apt-cache", "show", package])
+    if manager == "dnf":
+        return _query_ok(["dnf", "-q", "list", "--available", package])
+    if manager == "pacman":
+        return _query_ok(["pacman", "-Si", package])
+    if manager == "zypper":
+        return _query_ok(["zypper", "--non-interactive", "--quiet", "info", package])
+    return False
+
+
+def _package_installed(manager, package):
+    """Return True when the package is already installed."""
+    if manager == "apt":
+        return _query_ok(["dpkg", "-s", package])
+    if manager == "pacman":
+        return _query_ok(["pacman", "-Q", package])
+    if manager in ("dnf", "zypper"):
+        return _query_ok(["rpm", "-q", package])
+    return False
+
+
+def resolve_jdk_package(on_output=None):
+    """Pick the first JDK package that exists for this distro."""
+    manager, spec = _manager_spec()
+    candidates = list(spec["jdk"])
+    for package in candidates:
+        if _package_installed(manager, package):
+            _emit(on_output, "[akm] OpenJDK package already installed: %s" % package)
+            return package
+    for package in candidates:
+        if _package_available(manager, package):
+            _emit(on_output, "[akm] Selected OpenJDK package: %s" % package)
+            return package
+    raise InstallerError(
+        "No OpenJDK package was found in your repositories (tried: %s)."
+        % ", ".join(candidates)
+    )
+
+
 def install_prerequisites(on_output=None):
     """Install curl, unzip, GLU libs and OpenJDK via the native package manager."""
     manager, spec = _manager_spec()
     _emit(on_output, "[akm] Refreshing package lists (%s)..." % manager)
     _require_ok(run_as_root(spec["update"], on_output=on_output), "Package list refresh")
-    _emit(on_output, "[akm] Installing prerequisites: %s" % ", ".join(spec["prereqs"]))
-    _require_ok(run_as_root(spec["install"] + spec["prereqs"], on_output=on_output), "Prerequisite install")
-    return list(spec["prereqs"])
+    jdk_package = resolve_jdk_package(on_output)
+    packages = list(spec["prereqs"]) + [jdk_package]
+    _emit(on_output, "[akm] Installing prerequisites: %s" % ", ".join(packages))
+    _require_ok(run_as_root(spec["install"] + packages, on_output=on_output), "Prerequisite install")
+    return packages
 
 
 def install_jdk(on_output=None):
-    """Install OpenJDK 17 via the native package manager."""
+    """Install an available OpenJDK (17, 21 or 25) via the native package manager."""
     manager, spec = _manager_spec()
     _emit(on_output, "[akm] Installing OpenJDK (%s)..." % manager)
     _require_ok(run_as_root(spec["update"], on_output=on_output), "Package list refresh")
-    _require_ok(run_as_root(spec["install"] + spec["jdk"], on_output=on_output), "OpenJDK install")
-    return list(spec["jdk"])
+    jdk_package = resolve_jdk_package(on_output)
+    _require_ok(run_as_root(spec["install"] + [jdk_package], on_output=on_output), "OpenJDK install")
+    return [jdk_package]
 
 
 _VSCODE_SCRIPTS = {
@@ -505,19 +568,6 @@ def sdkmanager_bin(sdk_root=None):
     return shutil.which("sdkmanager", path=sdk_env(sdk_root).get("PATH"))
 
 
-def avdmanager_bin(sdk_root=None):
-    """Return the path to avdmanager, or None."""
-    sdk_root = sdk_root or sd.get_android_home()
-    candidates = [
-        os.path.join(sdk_root, "cmdline-tools", "latest", "bin", "avdmanager"),
-        os.path.join(sdk_root, "tools", "bin", "avdmanager"),
-    ]
-    for path in candidates:
-        if os.path.isfile(path):
-            return path
-    return shutil.which("avdmanager", path=sdk_env(sdk_root).get("PATH"))
-
-
 def accept_licenses(on_output=None, sdk_root=None):
     """Auto-accept all Android SDK licenses."""
     sdkmanager = sdkmanager_bin(sdk_root)
@@ -593,8 +643,8 @@ def _version_key(value):
     return tuple(numbers) if numbers else (0,)
 
 
-def resolve_install_targets(sdk_root=None, system_image=DEFAULT_SYSTEM_IMAGE, include_emulator=True):
-    """Pick the latest platform, build-tools and default system image."""
+def resolve_install_targets(sdk_root=None):
+    """Pick platform-tools, the latest platform and the latest build-tools."""
     listing = list_sdk_packages(sdk_root)
     entries = listing["installed"] + listing["available"]
     targets = ["platform-tools"]
@@ -617,10 +667,6 @@ def resolve_install_targets(sdk_root=None, system_image=DEFAULT_SYSTEM_IMAGE, in
         targets.append(max(build_tools, key=lambda p: _version_key(p.split(";")[-1])))
     else:
         targets.append("build-tools;35.0.0")
-
-    if include_emulator:
-        targets.append("emulator")
-    targets.append(system_image)
 
     unique = []
     for item in targets:
@@ -655,97 +701,6 @@ def uninstall_sdk_package(package, on_output=None, sdk_root=None):
 
 
 # ---------------------------------------------------------------------------
-# AVD management
-# ---------------------------------------------------------------------------
-
-def avd_home():
-    """Return the directory holding AVD .ini files and .avd folders."""
-    return os.environ.get("ANDROID_AVD_HOME") or os.path.join(os.path.expanduser("~"), ".android", "avd")
-
-
-def create_avd(name, system_image=DEFAULT_SYSTEM_IMAGE, device=DEFAULT_AVD_DEVICE,
-               on_output=None, sdk_root=None):
-    """Create an AVD; retries without the device profile if it is unknown."""
-    avdmanager = avdmanager_bin(sdk_root)
-    if not avdmanager:
-        raise InstallerError("avdmanager not found. Install the command-line tools first.")
-    env = sdk_env(sdk_root)
-    attempts = [["-d", device], []] if device else [[]]
-    last_output = ""
-    for extra in attempts:
-        cmd = [avdmanager, "create", "avd", "-n", name, "-k", system_image, "--force"] + extra
-        _emit(on_output, "[akm] Creating AVD %s (%s)..." % (name, system_image))
-        result = run_streamed(cmd, on_output=on_output, env=env, input_data="no\n")
-        if result["returncode"] == 0:
-            _emit(on_output, "[akm] AVD '%s' created." % name)
-            return name
-        last_output = result.get("output", "")
-    raise InstallerError("Could not create AVD '%s'.\n%s" % (name, _tail(last_output)))
-
-
-def list_avds(sdk_root=None):
-    """List AVDs using avdmanager, falling back to scanning ~/.android/avd."""
-    avds = []
-    avdmanager = avdmanager_bin(sdk_root)
-    if avdmanager:
-        result = run_streamed([avdmanager, "list", "avd"], env=sdk_env(sdk_root))
-        current = {}
-        for raw in result["output"].splitlines():
-            line = raw.strip()
-            if not line:
-                continue
-            if line.startswith("Name:"):
-                if current.get("name"):
-                    avds.append(current)
-                current = {"name": line.split(":", 1)[1].strip(), "path": "", "target": "", "based_on": ""}
-            elif current:
-                for key, label in (("path", "Path:"), ("target", "Target:"), ("based_on", "Based on:")):
-                    if line.startswith(label):
-                        current[key] = line.split(":", 1)[1].strip()
-        if current.get("name"):
-            avds.append(current)
-
-    if not avds:
-        base = avd_home()
-        if os.path.isdir(base):
-            for filename in sorted(os.listdir(base)):
-                if filename.endswith(".ini"):
-                    name = filename[:-4]
-                    avds.append({
-                        "name": name,
-                        "path": os.path.join(base, name + ".avd"),
-                        "target": "",
-                        "based_on": "",
-                    })
-    return avds
-
-
-def delete_avd(name, on_output=None, sdk_root=None):
-    """Delete an AVD by name."""
-    avdmanager = avdmanager_bin(sdk_root)
-    if avdmanager:
-        result = run_streamed([avdmanager, "delete", "avd", "-n", name],
-                              on_output=on_output, env=sdk_env(sdk_root))
-        if result["returncode"] == 0:
-            _emit(on_output, "[akm] AVD '%s' deleted." % name)
-            return True
-    base = avd_home()
-    removed = False
-    ini_path = os.path.join(base, name + ".ini")
-    avd_dir = os.path.join(base, name + ".avd")
-    if os.path.isdir(avd_dir):
-        _safe_rmtree(avd_dir)
-        removed = True
-    if os.path.isfile(ini_path):
-        os.remove(ini_path)
-        removed = True
-    if not removed:
-        raise InstallerError("AVD '%s' was not found." % name)
-    _emit(on_output, "[akm] AVD '%s' deleted." % name)
-    return True
-
-
-# ---------------------------------------------------------------------------
 # Shell profile block (idempotent)
 # ---------------------------------------------------------------------------
 
@@ -768,8 +723,7 @@ def build_shell_block(sdk_root=None, java_home=None):
         lines.append('export JAVA_HOME="%s"' % os.path.expanduser(java_home))
         lines.append('export PATH="$JAVA_HOME/bin:$PATH"')
     lines.append(
-        'export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:'
-        '$ANDROID_HOME/emulator:$PATH"'
+        'export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"'
     )
     lines.append(sd.BLOCK_END)
     return "\n".join(lines) + "\n"
@@ -849,13 +803,11 @@ def remove_shell_block(profiles=None, on_output=None):
 # ---------------------------------------------------------------------------
 
 def install_all(on_output=None, sdk_root=None, do_prereqs=True, do_vscode=True,
-                vscode_extensions=None, include_emulator=True,
-                system_image=DEFAULT_SYSTEM_IMAGE, do_avd=True,
-                avd_name=DEFAULT_AVD_NAME, do_profiles=True):
+                vscode_extensions=None, do_profiles=True):
     """Run the complete one-click setup and return a summary dict."""
     sdk_root = os.path.expanduser(sdk_root or sd.get_android_home())
     summary = {"sdk_root": sdk_root, "prereqs": [], "vscode_installed": False,
-               "extensions": [], "packages": [], "avd": None, "profiles": []}
+               "extensions": [], "packages": [], "profiles": []}
 
     _emit(on_output, "[akm] Starting full install. SDK root: %s" % sdk_root)
     if do_prereqs:
@@ -868,17 +820,8 @@ def install_all(on_output=None, sdk_root=None, do_prereqs=True, do_vscode=True,
     install_cmdline_tools(on_output=on_output, sdk_root=sdk_root)
     accept_licenses(on_output=on_output, sdk_root=sdk_root)
 
-    targets = resolve_install_targets(sdk_root=sdk_root, system_image=system_image,
-                                      include_emulator=include_emulator)
+    targets = resolve_install_targets(sdk_root=sdk_root)
     summary["packages"] = install_sdk_packages(targets, on_output=on_output, sdk_root=sdk_root)
-
-    if do_avd:
-        try:
-            summary["avd"] = create_avd(avd_name, system_image=system_image,
-                                        on_output=on_output, sdk_root=sdk_root)
-        except InstallerError as exc:
-            _emit(on_output, "[akm] Warning: %s" % exc)
-            summary["avd_error"] = str(exc)
 
     if do_profiles:
         summary["profiles"] = inject_shell_block(sdk_root=sdk_root, on_output=on_output)
@@ -890,37 +833,6 @@ def install_all(on_output=None, sdk_root=None, do_prereqs=True, do_vscode=True,
 # ---------------------------------------------------------------------------
 # Doctor mode (Fix)
 # ---------------------------------------------------------------------------
-
-def _find_lock_files(base=None):
-    base = base or avd_home()
-    found = []
-    if not os.path.isdir(base):
-        return found
-    for dirpath, dirnames, filenames in os.walk(base):
-        for name in list(dirnames) + list(filenames):
-            if name.endswith(".lock"):
-                found.append(os.path.join(dirpath, name))
-    return found
-
-
-def clear_avd_locks(on_output=None):
-    """Remove stale AVD .lock files/folders."""
-    locks = _find_lock_files()
-    removed = []
-    for path in locks:
-        try:
-            if os.path.isdir(path) and not os.path.islink(path):
-                _safe_rmtree(path)
-            else:
-                os.remove(path)
-            removed.append(path)
-            _emit(on_output, "[akm] Removed stale lock: %s" % path)
-        except OSError as exc:
-            _emit(on_output, "[akm] Could not remove %s: %s" % (path, exc))
-    if not removed:
-        _emit(on_output, "[akm] No stale AVD lock files found.")
-    return removed
-
 
 def fix_cmdline_tools(sdk_root=None, on_output=None):
     """Move a broken cmdline-tools layout into cmdline-tools/latest."""
@@ -971,26 +883,6 @@ def fix_cmdline_tools(sdk_root=None, on_output=None):
     return latest
 
 
-def fix_kvm_permissions(on_output=None):
-    """Add the current user to the kvm group."""
-    info = sd.check_kvm()
-    if not info["device_exists"]:
-        raise InstallerError("/dev/kvm does not exist. Enable virtualization (VT-x / AMD-V) in BIOS first.")
-    if info["in_group"]:
-        _emit(on_output, "[akm] User is already in the kvm group.")
-        if not info["accessible"]:
-            _emit(on_output, "[akm] /dev/kvm is not writable. Log out and back in, or check udev rules.")
-        return True
-    user = getpass.getuser() or os.environ.get("USER") or ""
-    if not user:
-        raise InstallerError("Could not determine the current user name.")
-    _emit(on_output, "[akm] Adding user '%s' to the kvm group..." % user)
-    result = run_as_root(["usermod", "-aG", "kvm", user], on_output=on_output)
-    _require_ok(result, "Adding user to kvm group")
-    _emit(on_output, "[akm] Done. Log out and back in to apply the new group.")
-    return True
-
-
 def doctor_checks(sdk_root=None):
     """Return a list of diagnostic checks with fix ids."""
     sdk_root = os.path.expanduser(sdk_root or sd.get_android_home())
@@ -1031,36 +923,7 @@ def doctor_checks(sdk_root=None):
         "fix_label": "Inject block",
     })
 
-    # 4. KVM
-    kvm = sd.check_kvm()
-    kvm_ok = bool(kvm["device_exists"] and kvm["in_group"])
-    if kvm["device_exists"] and kvm["in_group"] and not kvm["accessible"]:
-        kvm_detail = "/dev/kvm exists and user is in kvm group, but access denied (check udev / re-login)"
-    else:
-        kvm_detail = "/dev/kvm exists" if kvm["device_exists"] else "/dev/kvm missing (enable virtualization in BIOS)"
-        if kvm["device_exists"]:
-            kvm_detail += ", user in kvm group" if kvm["in_group"] else ", user not in kvm group"
-    checks.append({
-        "id": "kvm",
-        "title": "KVM acceleration (/dev/kvm + kvm group)",
-        "ok": kvm_ok,
-        "detail": kvm_detail,
-        "fix_id": "kvm",
-        "fix_label": "Fix permissions",
-    })
-
-    # 5. Stale AVD locks
-    locks = _find_lock_files()
-    checks.append({
-        "id": "avd_locks",
-        "title": "Stale AVD lock files",
-        "ok": not locks,
-        "detail": "No stale locks found" if not locks else "%d lock file(s) in ~/.android/avd" % len(locks),
-        "fix_id": "avd_locks",
-        "fix_label": "Remove locks",
-    })
-
-    # 6. Java / JDK
+    # 4. Java / JDK
     java = sd.check_java()
     checks.append({
         "id": "java",
@@ -1068,7 +931,7 @@ def doctor_checks(sdk_root=None):
         "ok": bool(java["installed"]),
         "detail": ("Java %s at %s" % (java["version"], java["path"])) if java["installed"] else "Java not found in PATH",
         "fix_id": "java",
-        "fix_label": "Install OpenJDK 17",
+        "fix_label": "Install OpenJDK",
     })
 
     return checks
@@ -1078,8 +941,6 @@ _FIX_HANDLERS = {
     "cmdline_tools": lambda sdk_root, on_output: fix_cmdline_tools(sdk_root, on_output),
     "licenses": lambda sdk_root, on_output: accept_licenses(on_output, sdk_root),
     "shell_block": lambda sdk_root, on_output: inject_shell_block(sdk_root=sdk_root, on_output=on_output),
-    "kvm": lambda sdk_root, on_output: fix_kvm_permissions(on_output),
-    "avd_locks": lambda sdk_root, on_output: clear_avd_locks(on_output),
     "java": lambda sdk_root, on_output: install_jdk(on_output),
 }
 
@@ -1127,7 +988,7 @@ def _validate_removal_path(path):
 
 def uninstall(on_output=None, sdk_root=None, remove_sdk=True, remove_avd_home=True,
               strip_profiles=True, remove_vscode=False, remove_jdk=False):
-    """Clean uninstall of the SDK, AVD data, shell blocks and optional packages."""
+    """Clean uninstall of the SDK, ~/.android data, shell blocks and optional packages."""
     sdk_root = _validate_removal_path(sdk_root or sd.get_android_home())
     removed = []
 
@@ -1157,9 +1018,13 @@ def uninstall(on_output=None, sdk_root=None, remove_sdk=True, remove_avd_home=Tr
         removed.append("code")
 
     if remove_jdk:
-        _emit(on_output, "[akm] Uninstalling OpenJDK (%s)..." % manager)
-        _require_ok(run_as_root(spec["remove"] + spec["jdk"], on_output=on_output), "OpenJDK removal")
-        removed.extend(spec["jdk"])
+        installed = [p for p in spec["jdk"] if _package_installed(manager, p)]
+        if installed:
+            _emit(on_output, "[akm] Uninstalling OpenJDK (%s): %s" % (manager, ", ".join(installed)))
+            _require_ok(run_as_root(spec["remove"] + installed, on_output=on_output), "OpenJDK removal")
+            removed.extend(installed)
+        else:
+            _emit(on_output, "[akm] No OpenJDK package found to remove.")
 
     _emit(on_output, "[akm] Uninstall finished.")
     return {"removed": removed}
